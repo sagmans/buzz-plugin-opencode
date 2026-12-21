@@ -144,261 +144,309 @@ function RuntimeFields({
   );
 }
 
-export function createViews(models: ModelList, setup: OpenCodeSetup) {
-  /** OpenCode's models as the picker lists them, each reading its thinking
-   * levels only when its menu opens: a read costs a short-lived process. */
-  function useChoices() {
-    const [list, retry] = useRead(() => models.ids());
-    const choices: ModelChoice[] = (list.value ?? []).map((id) => ({
-      id,
-      label: id,
-      effortScope: PROCESS_ID,
-      loadEfforts: async () => levelChoices((await setup.efforts(id)).levels),
-    }));
-    return { list, retry, choices };
-  }
+/** OpenCode's models as the picker lists them, each reading its thinking
+ * levels only when its menu opens: a read costs a short-lived process. */
+function useModelChoices(models: ModelList, setup: OpenCodeSetup) {
+  const [list, retry] = useRead(() => models.ids());
+  const choices: ModelChoice[] = (list.value ?? []).map((id) => ({
+    id,
+    label: id,
+    effortScope: PROCESS_ID,
+    loadEfforts: async () => levelChoices((await setup.efforts(id)).levels),
+  }));
+  return { list, retry, choices };
+}
 
-  /** The instructions a new agent starts with. */
-  function Create({ config, onChange, disabled }: AgentCreateProps<Config>) {
-    const current = readConfig(config);
-    return (
-      <AgentInstructions
-        creation
-        value={current.instructions}
-        disabled={disabled}
-        onChange={(instructions) => onChange({ ...current, instructions })}
-      />
-    );
-  }
+/** Resolves the inline effort label shown beside the create row's model picker. */
+function createModelEffortLabel(
+  modelAppearance: AgentCreateProps<Config>["modelAppearance"],
+  levels: readonly string[] | undefined,
+  effort: string,
+): string | undefined {
+  if (modelAppearance || !levels?.length) return undefined;
+  return effort ? levelLabel(effort) : DEFAULT_LEVEL_LABEL;
+}
 
-  /** The model row of the New agent dialog and of a library card. */
-  function CreateModel({
-    config,
-    onChange,
-    disabled,
+/** The instructions a new agent starts with. */
+function CreateView({ config, onChange, disabled }: AgentCreateProps<Config>) {
+  const current = readConfig(config);
+  return (
+    <AgentInstructions
+      creation
+      value={current.instructions}
+      disabled={disabled}
+      onChange={(instructions) => onChange({ ...current, instructions })}
+    />
+  );
+}
+
+/** The model row of the New agent dialog and of a library card. */
+function CreateModelView({
+  config,
+  onChange,
+  disabled,
+  modelAppearance,
+  models,
+  setup,
+}: AgentCreateProps<Config> & { models: ModelList; setup: OpenCodeSetup }) {
+  const current = readConfig(config);
+  const { list, retry, choices } = useModelChoices(models, setup);
+  const shown = saved(current, list.value);
+  const [thinking] = useRead(() => setup.efforts(shown.model), shown.model);
+  // A card names its harness before the model, as Goose's does.
+  const leadingProps = modelAppearance
+    ? { leading: <OpenCodeIcon size={CARD_ICON_SIZE} /> }
+    : {};
+  // A card's chip keeps its room for the model name; its menu still shows and sets the level.
+  const effortLabel = createModelEffortLabel(
     modelAppearance,
-  }: AgentCreateProps<Config>) {
-    const current = readConfig(config);
-    const { list, retry, choices } = useChoices();
-    const shown = saved(current, list.value);
-    const [thinking] = useRead(() => setup.efforts(shown.model), shown.model);
-    return (
-      <ModelDiscoveryRecovery
-        error={list.status === "error" ? list.error : undefined}
-        loading={list.status === "loading"}
-        retry={retry}
-        disabled={disabled}
-      >
-        <ModelPicker
-          compact
-          groupByFamily
-          includeDefault={false}
-          resetLabel={RESET_LABEL}
-          allowCustomModel
-          label={CREATE_MODEL_LABEL}
-          appearance={modelAppearance ?? "outlined"}
-          // A card names its harness before the model, as Goose's does.
-          {...(modelAppearance && {
-            leading: <OpenCodeIcon size={CARD_ICON_SIZE} />,
-          })}
-          models={choices}
-          value={shown.model}
-          defaultLabel={DEFAULT_MODEL_LABEL}
-          effort={shown.effort}
-          // A card's chip keeps its room for the model name; its menu still
-          // shows and sets the level. (As Goose's does.)
-          effortLabel={
-            !modelAppearance && thinking.value?.levels.length
-              ? shown.effort
-                ? levelLabel(shown.effort)
-                : DEFAULT_LEVEL_LABEL
-              : undefined
-          }
-          disabled={disabled}
-          loading={list.status === "loading"}
-          onChange={(model) => onChange({ ...current, model, effort: "" })}
-          onEffortChange={(model, effort) =>
-            onChange({ ...current, model, effort })
-          }
-        />
-      </ModelDiscoveryRecovery>
-    );
-  }
-
-  /** The thinking level turns run on: OpenCode's default, or a variant it
-   * offers for the model. (As Goose's Thinking field, src/bundled/goose/tabs.tsx.) */
-  function ThinkingField({
-    model,
-    value,
-    onChange,
-  }: Readonly<{
-    model: string;
-    value: string;
-    onChange(effort: string): void;
-  }>) {
-    const [efforts] = useRead(() => setup.efforts(model), model);
-    const levels = efforts.value?.levels ?? [];
-    return (
-      <Select
-        label="Thinking"
-        variant="preference"
-        value={value}
-        {...(!value ? { valueLabel: DEFAULT_LEVEL_LABEL } : {})}
-        {...(efforts.status === "error"
-          ? {
-              description: `Could not read OpenCode's levels: ${efforts.error}`,
-            }
-          : {})}
-        groups={[
-          {
-            label: "",
-            options: [
-              { value: "", label: DEFAULT_LEVEL_LABEL },
-              // A saved level the model does not offer, or not read yet.
-              ...(value && !levels.includes(value)
-                ? [
-                    {
-                      value,
-                      label:
-                        efforts.status === "ready"
-                          ? `${levelLabel(value)} (unavailable)`
-                          : levelLabel(value),
-                    },
-                  ]
-                : []),
-              ...levels.map((level) => ({
-                value: level,
-                label: levelLabel(level),
-              })),
-            ],
-          },
-        ]}
-        onValueChange={onChange}
-      />
-    );
-  }
-
-  /** The model row of the Settings tab. */
-  function ModelField({
-    value,
-    onChange,
-  }: Readonly<{ value: string; onChange(model: string): void }>) {
-    const { list, choices } = useChoices();
-    return (
+    thinking.value?.levels,
+    shown.effort,
+  );
+  return (
+    <ModelDiscoveryRecovery
+      error={list.status === "error" ? list.error : undefined}
+      loading={list.status === "loading"}
+      retry={retry}
+      disabled={disabled}
+    >
       <ModelPicker
+        compact
         groupByFamily
-        label="Model"
+        includeDefault={false}
+        resetLabel={RESET_LABEL}
         allowCustomModel
+        label={CREATE_MODEL_LABEL}
+        appearance={modelAppearance ?? "outlined"}
+        {...leadingProps}
         models={choices}
-        loading={list.status === "loading"}
-        value={value}
+        value={shown.model}
         defaultLabel={DEFAULT_MODEL_LABEL}
-        {...(list.status === "error"
-          ? { description: `Could not list models: ${list.error}` }
-          : {})}
-        onChange={onChange}
+        effort={shown.effort}
+        effortLabel={effortLabel}
+        disabled={disabled}
+        loading={list.status === "loading"}
+        onChange={(model) => onChange({ ...current, model, effort: "" })}
+        onEffortChange={(model, effort) =>
+          onChange({ ...current, model, effort })
+        }
       />
-    );
-  }
+    </ModelDiscoveryRecovery>
+  );
+}
 
-  /** Every setting of an OpenCode agent, saved together. */
-  function SettingsTab({
-    agent,
-    save,
-    settingsHost,
-    settingsSection,
-    settingsContent,
-  }: AgentViewProps<Config>) {
-    const form = useId();
-    const stored = readConfig(agent.config);
-    const [draft, setDraft] = useState(stored);
-    const [ids] = useRead(() => models.ids());
-    const shown = saved(draft, ids.value);
-    const [saving, setSaving] = useState(false);
-    const [error, setError] = useState("");
-    const saveErrorRef = useRef<HTMLParagraphElement>(null);
-    useEffect(() => {
-      if (error) saveErrorRef.current?.focus();
-    }, [error]);
-    const configChanged = JSON.stringify(draft) !== JSON.stringify(stored);
-    const changed = configChanged || Boolean(settingsHost?.pendingSave);
-    const submit = async () => {
-      setSaving(true);
-      setError("");
-      try {
-        const workspace = draft.workspace.trim() || DEFAULT_CONFIG.workspace;
-        if (!validWorkspace(workspace)) throw new Error(WORKSPACE_ERROR);
-        // The whole config, so fields other views keep are not erased.
-        await save({
-          ...agent.config,
-          ...draft,
-          // A saved `provider/model/variant` is stored as the two choices.
-          model: shown.model.trim(),
-          effort: shown.effort,
-          workspace,
-        });
-      } catch (reason) {
-        setError(message(reason));
-      } finally {
-        setSaving(false);
-      }
-    };
-    return (
-      <PanelSaveFooter form={form}>
-        <form
-          id={form}
-          className="grid gap-4 [container-type:inline-size]"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void submit();
-          }}
-        >
-          {error && (
-            <p
-              ref={saveErrorRef}
-              tabIndex={-1}
-              role="alert"
-              className="buzz-field-error"
-            >
-              {error}
-            </p>
-          )}
-          {settingsSection !== "runtime" && (
-            <>
-              <SettingsGroup>
-                {settingsHost?.typeControl?.(configChanged)}
-                <ModelField
-                  value={shown.model}
-                  onChange={(model) =>
-                    setDraft({ ...draft, model, effort: "" })
-                  }
-                />
-                <ThinkingField
-                  model={shown.model}
-                  value={shown.effort === DEFAULT_EFFORT ? "" : shown.effort}
-                  onChange={(effort) =>
-                    setDraft({ ...draft, model: shown.model, effort })
-                  }
-                />
-              </SettingsGroup>
-              <AgentInstructions
-                value={draft.instructions}
-                disabled={false}
-                onChange={(instructions) =>
-                  setDraft({ ...draft, instructions })
+/** Builds option entries for the Settings thinking selector. */
+function buildThinkingOptions(
+  value: string,
+  levels: readonly string[],
+  ready: boolean,
+) {
+  const missingOption =
+    value && !levels.includes(value)
+      ? [
+          {
+            value,
+            label: ready
+              ? `${levelLabel(value)} (unavailable)`
+              : levelLabel(value),
+          },
+        ]
+      : [];
+  return [
+    { value: "", label: DEFAULT_LEVEL_LABEL },
+    ...missingOption,
+    ...levels.map((level) => ({ value: level, label: levelLabel(level) })),
+  ];
+}
+
+/** The thinking level turns run on: OpenCode's default, or a variant it
+ * offers for the model. (As Goose's Thinking field, src/bundled/goose/tabs.tsx.) */
+function ThinkingField({
+  model,
+  value,
+  onChange,
+  setup,
+}: Readonly<{
+  model: string;
+  value: string;
+  onChange(effort: string): void;
+  setup: OpenCodeSetup;
+}>) {
+  const [efforts] = useRead(() => setup.efforts(model), model);
+  const levels = efforts.value?.levels ?? [];
+  return (
+    <Select
+      label="Thinking"
+      variant="preference"
+      value={value}
+      {...(!value ? { valueLabel: DEFAULT_LEVEL_LABEL } : {})}
+      {...(efforts.status === "error"
+        ? { description: `Could not read OpenCode's levels: ${efforts.error}` }
+        : {})}
+      groups={[
+        {
+          label: "",
+          options: buildThinkingOptions(
+            value,
+            levels,
+            efforts.status === "ready",
+          ),
+        },
+      ]}
+      onValueChange={onChange}
+    />
+  );
+}
+
+/** The model row of the Settings tab. */
+function ModelField({
+  value,
+  onChange,
+  models,
+  setup,
+}: Readonly<{
+  value: string;
+  onChange(model: string): void;
+  models: ModelList;
+  setup: OpenCodeSetup;
+}>) {
+  const { list, choices } = useModelChoices(models, setup);
+  return (
+    <ModelPicker
+      groupByFamily
+      label="Model"
+      allowCustomModel
+      models={choices}
+      loading={list.status === "loading"}
+      value={value}
+      defaultLabel={DEFAULT_MODEL_LABEL}
+      {...(list.status === "error"
+        ? { description: `Could not list models: ${list.error}` }
+        : {})}
+      onChange={onChange}
+    />
+  );
+}
+
+/** Validates and normalizes the OpenCode Settings form draft before persisting. */
+function buildSavedOpenCodeConfig(
+  stored: Config,
+  draft: Config,
+  shown: { model: string; effort: string },
+): Config {
+  const workspace = draft.workspace.trim() || DEFAULT_CONFIG.workspace;
+  if (!validWorkspace(workspace)) throw new Error(WORKSPACE_ERROR);
+  // The whole config, so fields other views keep are not erased.
+  return {
+    ...stored,
+    ...draft,
+    // A saved `provider/model/variant` is stored as the two choices.
+    model: shown.model.trim(),
+    effort: shown.effort,
+    workspace,
+  };
+}
+
+/** Every setting of an OpenCode agent, saved together. */
+function SettingsTabView({
+  agent,
+  save,
+  settingsHost,
+  settingsSection,
+  settingsContent,
+  models,
+  setup,
+}: AgentViewProps<Config> & { models: ModelList; setup: OpenCodeSetup }) {
+  const form = useId();
+  const stored = readConfig(agent.config);
+  const [draft, setDraft] = useState(stored);
+  const [ids] = useRead(() => models.ids());
+  const shown = saved(draft, ids.value);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const saveErrorRef = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (error) saveErrorRef.current?.focus();
+  }, [error]);
+  const configChanged = JSON.stringify(draft) !== JSON.stringify(stored);
+  const changed = configChanged || Boolean(settingsHost?.pendingSave);
+  const submit = async () => {
+    setSaving(true);
+    setError("");
+    try {
+      await save(buildSavedOpenCodeConfig(agent.config, draft, shown));
+    } catch (reason) {
+      setError(message(reason));
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <PanelSaveFooter form={form}>
+      <form
+        id={form}
+        className="grid gap-4 [container-type:inline-size]"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void submit();
+        }}
+      >
+        {error && (
+          <p
+            ref={saveErrorRef}
+            tabIndex={-1}
+            role="alert"
+            className="buzz-field-error"
+          >
+            {error}
+          </p>
+        )}
+        {settingsSection !== "runtime" && (
+          <>
+            <SettingsGroup>
+              {settingsHost?.typeControl?.(configChanged)}
+              <ModelField
+                value={shown.model}
+                models={models}
+                setup={setup}
+                onChange={(model) => setDraft({ ...draft, model, effort: "" })}
+              />
+              <ThinkingField
+                model={shown.model}
+                setup={setup}
+                value={shown.effort === DEFAULT_EFFORT ? "" : shown.effort}
+                onChange={(effort) =>
+                  setDraft({ ...draft, model: shown.model, effort })
                 }
               />
-            </>
-          )}
-          {settingsSection !== "identity" && (
-            <RuntimeFields draft={draft} onChange={setDraft} />
-          )}
-          <AgentSaveButton form={form} saving={saving} disabled={!changed} />
-          {settingsSection !== "identity" && settingsContent}
-        </form>
-      </PanelSaveFooter>
-    );
-  }
+            </SettingsGroup>
+            <AgentInstructions
+              value={draft.instructions}
+              disabled={false}
+              onChange={(instructions) => setDraft({ ...draft, instructions })}
+            />
+          </>
+        )}
+        {settingsSection !== "identity" && (
+          <RuntimeFields draft={draft} onChange={setDraft} />
+        )}
+        <AgentSaveButton form={form} saving={saving} disabled={!changed} />
+        {settingsSection !== "identity" && settingsContent}
+      </form>
+    </PanelSaveFooter>
+  );
+}
 
+/** Binds OpenCode's model discovery and setup service to Buzz's view components. */
+export function createViews(models: ModelList, setup: OpenCodeSetup) {
+  function Create(props: AgentCreateProps<Config>) {
+    return <CreateView {...props} />;
+  }
+  function CreateModel(props: AgentCreateProps<Config>) {
+    return <CreateModelView {...props} models={models} setup={setup} />;
+  }
+  function SettingsTab(props: AgentViewProps<Config>) {
+    return <SettingsTabView {...props} models={models} setup={setup} />;
+  }
   return { Create, CreateModel, SettingsTab };
 }
